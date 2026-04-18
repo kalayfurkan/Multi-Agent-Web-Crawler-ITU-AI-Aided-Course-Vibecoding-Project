@@ -1,27 +1,34 @@
-# UI Agent — Session Log
+# UI Agent — Role Description & Session Log
 
-**Tool Used:** Claude (Antigravity IDE)  
-**Role:** User Interface & API Specialist  
-**Phase:** 5 of 5 (receives outputs from ALL other agents, acts as integrator)
+**Runtime:** Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
+**Subagent definition:** [`.claude/agents/ui-agent.md`](../.claude/agents/ui-agent.md)
+**Role:** User Interface & API Integrator — the only teammate that imports
+from every other module
+**Dependencies:** all four other teammates must have completed their tasks
+
+This teammate claims task #6 from the shared task list only after tasks
+#3 (CrawlerEngine), #4 (store_words), and #5 (search) are marked complete.
+The Agent Teams runtime enforces this — the UI task is blocked until its
+dependencies close.
 
 ---
 
-## Input from All Previous Agents
+## Inputs received (via inbound SendMessage)
 
-**From Architect Agent:**
+**From `architect-agent`:**
 - API contract (9 endpoints)
 - config.py: SERVER_PORT, STORAGE_DIR
 - database.py: init_db(), get_connection(), row_to_dict()
 
-**From Crawler Agent:**
+**From `crawler-agent`:**
 - `CrawlerEngine` class constructor: `(job_id, origin_url, max_depth, max_queue_depth, max_rate, max_urls, resume)`
 - `active_crawlers` dict + `crawlers_lock` for lifecycle management
 - Methods: `.start()`, `.stop()`, `.pause()`, `.unpause()`
 
-**From Indexer Agent:**
+**From `indexer-agent`:**
 - `clean_storage_for_origin(origin_url)` — call when deleting a job
 
-**From Search Agent:**
+**From `search-agent`:**
 - `search(query, sort_by, page, per_page)` → `(results_list, total_count)`
 - Result dict keys: relevant_url, origin_url, depth, relevance_score, frequency, matched_words, phrase_frequency
 

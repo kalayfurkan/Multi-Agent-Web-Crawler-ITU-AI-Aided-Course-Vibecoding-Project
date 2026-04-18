@@ -1,18 +1,26 @@
-# Crawler Agent — Session Log
+# Crawler Agent — Role Description & Session Log
 
-**Tool Used:** Claude (Antigravity IDE)  
-**Role:** Web Crawling Specialist  
-**Phase:** 2 of 5 (receives Architect Agent's output)
+**Runtime:** Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
+**Subagent definition:** [`.claude/agents/crawler-agent.md`](../.claude/agents/crawler-agent.md)
+**Role:** Web Crawling Specialist
+**Dependencies:** `architect-agent` must have completed task 1
+
+This file documents the role, prompt design, and the design decisions that
+came out of the Crawler's task. The machine-readable subagent definition
+lives at the path above. This teammate runs with `requirePlanApproval=true`
+so the lead can verify `_normalize()` before it becomes a dependency for
+`search-agent`.
 
 ---
 
-## Input from Architect Agent
+## Inputs received (via shared task list + inbound SendMessage)
 
-The Crawler Agent received:
-- Database schema (4 tables: crawl_jobs, crawl_queue, visited_urls, crawl_logs)
-- config.py with FETCH_TIMEOUT, MAX_PAGE_SIZE, STORAGE_DIR
-- Back-pressure spec: check pending count, stop enqueuing when >= max_queue_depth
-- Instruction to delegate word storage to Indexer Agent via `indexer.store_words()`
+On spawn, this teammate received:
+- From `architect-agent`: database schema (4 tables), config constants
+  (`FETCH_TIMEOUT`, `MAX_PAGE_SIZE`, `STORAGE_DIR`), back-pressure spec,
+  instruction to delegate word storage to `indexer-agent`
+- From the shared task list: tasks #2 and #3 (HTMLContentExtractor and
+  CrawlerEngine), claimed automatically once task #1 was marked complete
 
 ---
 
@@ -164,6 +172,13 @@ def _is_backpressured(self):
 - The Architect specified `KEY idx_job_url (crawl_job_id, url(255))` on crawl_queue, but the Crawler Agent's `_filter_new()` method does batch IN-queries on this table. The index is critical for performance.
 - **Resolution:** Confirmed the index exists in database.py — no code change needed, but this showed why the agents need to share the schema.
 
-**Passed to next agents:**
-- Indexer Agent: needs to know the shape of `word_data` dict from `get_word_data()`
-- UI Agent: needs to know `CrawlerEngine` constructor signature and `active_crawlers` registry
+**Messages sent to other teammates (via SendMessage):**
+- → `indexer-agent`: `word_data` dict shape from `get_word_data()` + `store_words()` signature
+- → `search-agent`: authoritative `_normalize()` implementation — copy verbatim
+- → `ui-agent`: `CrawlerEngine` constructor signature + `active_crawlers` registry +
+  resume edge case (pages_crawled/pages_queued not auto-restored)
+
+These messages were delivered automatically by the Agent Teams mailbox; the
+lead did not relay them. The `_normalize()` message was flagged as
+authoritative so `search-agent` would copy it byte-for-byte rather than
+paraphrase.

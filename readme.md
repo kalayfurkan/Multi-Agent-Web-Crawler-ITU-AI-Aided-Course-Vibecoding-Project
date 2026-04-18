@@ -1,33 +1,56 @@
 # Multi-Agent Web Crawler & Search Engine
 
-A Python-based web crawler and real-time search engine built with **Flask** and **MySQL**, developed using a **multi-agent AI workflow**. Five specialized AI agents collaborated to design and implement different components of the system.
+A Python-based web crawler and real-time search engine built with **Flask** and **MySQL**, developed using **Claude Code's Agent Teams runtime** (experimental). Five specialized teammates coordinate through a shared task list and direct inter-agent messaging — not sequential prompt sessions.
 
 ---
 
 ## Multi-Agent Architecture
 
-This project demonstrates a multi-agent AI development workflow where each agent is responsible for a distinct system component:
+Runtime: Claude Code Agent Teams — see the docs at <https://code.claude.com/docs/en/agent-teams>. Enabled via [`.claude/settings.json`](.claude/settings.json) with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`.
 
-| Agent | Responsibility | Output Files |
+| Teammate | Subagent definition | Output files |
 |-------|---------------|-------------|
-| **Architect Agent** | System design, DB schema, configuration | `config.py`, `database.py` |
-| **Crawler Agent** | BFS web crawl, HTTP fetch, HTML parse, back-pressure | `crawler.py` |
-| **Indexer Agent** | Word extraction, file-based index storage | `indexer.py` |
-| **Search Agent** | Query processing, relevance scoring, phrase detection | `search.py` |
-| **UI Agent** | Flask routes, Jinja2 templates, real-time polling | `app.py`, `templates/` |
+| **architect-agent** | [.claude/agents/architect-agent.md](.claude/agents/architect-agent.md) | `config.py`, `database.py` |
+| **crawler-agent** | [.claude/agents/crawler-agent.md](.claude/agents/crawler-agent.md) | `crawler.py` |
+| **indexer-agent** | [.claude/agents/indexer-agent.md](.claude/agents/indexer-agent.md) | `indexer.py` |
+| **search-agent** | [.claude/agents/search-agent.md](.claude/agents/search-agent.md) | `search.py` |
+| **ui-agent** | [.claude/agents/ui-agent.md](.claude/agents/ui-agent.md) | `app.py`, `templates/` |
 
-Each agent's definition, prompt, and design decisions are documented in the [`agents/`](agents/) directory. The full workflow is described in [`multi_agent_workflow.md`](multi_agent_workflow.md).
+Each teammate has an independent context window and communicates with other teammates directly via the built-in `SendMessage` tool — not by routing every message through the lead. Tasks are coordinated through a shared task list at `~/.claude/tasks/{team-name}/`, with dependency-aware claiming.
+
+Role descriptions and full session logs (prompts, design decisions, conflict-resolution history) live in the [`agents/`](agents/) directory. The full runtime workflow — spawn command, plan-approval gates, inter-agent message log, conflict resolution — is documented in [`multi_agent_workflow.md`](multi_agent_workflow.md).
+
+### Spawning the team
+
+From a fresh Claude Code session in this directory (v2.1.32+):
 
 ```
-┌──────────────────┐
-│  Architect Agent  │ ← System design & contracts
-└────────┬─────────┘
-    ┌────┴────┬──────────┬───────────┐
-    ▼         ▼          ▼           ▼
-┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐
-│Crawler │→│Indexer │→│Search  │ │  UI    │
-│Agent   │ │Agent   │ │Agent   │ │ Agent  │
-└────────┘ └────────┘ └────────┘ └────────┘
+Create an agent team to build the multi-agent web crawler. Spawn five
+teammates using subagent types architect-agent, crawler-agent, indexer-agent,
+search-agent, ui-agent (in that order, with dependencies). Require plan
+approval for crawler-agent and search-agent. Use the shared task list and
+have teammates SendMessage each other for contracts.
+```
+
+```
+┌──────────────────────────────────────────────────────────┐
+│              Team Lead (Claude Code session)             │
+│   spawns team • assigns tasks • approves plans           │
+└──────────────────────┬───────────────────────────────────┘
+                       │
+                       ▼
+          ┌─────────── Shared Task List ───────────┐
+          │     ~/.claude/tasks/{team-name}/       │
+          └─┬──────┬──────┬──────┬──────┬──────────┘
+            │      │      │      │      │
+            ▼      ▼      ▼      ▼      ▼
+        ┌──────┐┌──────┐┌──────┐┌──────┐┌──────┐
+        │archi-││craw- ││index-││search││ ui-  │
+        │tect  ││ler   ││er    ││      ││      │
+        └──────┘└──────┘└──────┘└──────┘└──────┘
+           ▲       ▲       ▲       ▲       ▲
+           └───────┴───────┴───────┴───────┘
+                SendMessage (teammate-to-teammate)
 ```
 
 ---
@@ -76,49 +99,49 @@ All configuration is done through `.env` (or environment variables):
 
 ## Architecture
 
-The system is composed of four layers, each produced by a different agent:
+The system is composed of four runtime layers, each owned by a different teammate:
 
 ```
 ┌─────────────────┐      ┌───────────┐      ┌──────────────────┐
 │   Flask Web UI  │─────▶│   MySQL   │◀─────│  Crawler Thread  │
-│   (UI Agent)    │      │           │      │  (Crawler Agent) │
+│   (ui-agent)    │      │           │      │  (crawler-agent) │
 │   port 3600     │      │ • jobs    │      │                  │
-│                 │      │ • queue   │      │  urllib.request   │
+│                 │      │ • queue   │      │  urllib.request  │
 │  /index (POST)  │      │ • visited │      │  html.parser     │
 │  /search (GET)  │      │ • logs    │      │  threading       │
 │  /status (GET)  │      │           │      │                  │
 └────────┬────────┘      └───────────┘      └────────┬─────────┘
          │                                           │
-         │          ┌─────────────────────┐           │
-         │          │  Indexer Agent       │           │
-         └─────────▶│  data/storage/      │◀──────────┘
+         │          ┌─────────────────────┐          │
+         │          │   indexer-agent     │          │
+         └─────────▶│  data/storage/      │◀─────────┘
           (search)  │  a.data … z.data    │  (store_words)
                     │  (word index +      │
                     │   positional data)  │
                     └─────────────────────┘
                               │
                     ┌─────────┴─────────┐
-                    │  Search Agent      │
-                    │  (reads .data      │
-                    │   files at query   │
-                    │   time)            │
+                    │    search-agent   │
+                    │  (reads .data     │
+                    │   files at query  │
+                    │   time)           │
                     └───────────────────┘
 ```
 
 ### Key Design Decisions
 
-| Concern | Solution | Agent |
+| Concern | Solution | Owner |
 |---------|----------|-------|
-| **Modular design** | Indexer separated from Crawler as independent module | Architect |
-| **Centralized config** | All constants in `config.py` | Architect |
-| **Duplicate prevention** | MySQL `UNIQUE` constraint + in-query check | Crawler |
-| **Back pressure** | Queue depth monitoring, skip new links when over limit | Crawler |
-| **Rate limiting** | Minimum interval between HTTP requests | Crawler |
-| **Thread safety** | `threading.Lock` for file writes | Indexer |
-| **Live search** | Append-only files, lock-free reads | Indexer + Search |
-| **Phrase matching** | Stored word positions, consecutive check | Indexer + Search |
-| **Resume** | Queue/visited persist in MySQL, re-create thread | Crawler |
-| **Real-time UI** | 2-second polling with auto-updating | UI |
+| **Modular design** | Indexer separated from Crawler as independent module | architect-agent |
+| **Centralized config** | All constants in `config.py` | architect-agent |
+| **Duplicate prevention** | MySQL `UNIQUE` constraint + in-query check | crawler-agent |
+| **Back pressure** | Queue depth monitoring, skip new links when over limit | crawler-agent |
+| **Rate limiting** | Minimum interval between HTTP requests | crawler-agent |
+| **Thread safety** | `threading.Lock` for file writes | indexer-agent |
+| **Live search** | Append-only files, lock-free reads | indexer-agent + search-agent |
+| **Phrase matching** | Stored word positions, consecutive check | indexer-agent + search-agent |
+| **Resume** | Queue/visited persist in MySQL, re-create thread | crawler-agent |
+| **Real-time UI** | 2-second polling with auto-updating | ui-agent |
 
 ---
 
@@ -195,25 +218,33 @@ If the server stops while a crawl is running, the pending queue and visited URLs
 
 ```
 crawler-multi-agent/
-├── agents/                      # Agent definitions and prompts
-│   ├── architect_agent.md       # System architecture decisions
-│   ├── crawler_agent.md         # Crawler agent description
-│   ├── indexer_agent.md         # Indexer agent description
-│   ├── search_agent.md          # Search agent description
-│   └── ui_agent.md              # UI agent description
-├── templates/                   # Jinja2 HTML templates (UI Agent)
+├── .claude/
+│   ├── settings.json            # Enables CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS
+│   └── agents/                  # Subagent definitions (runtime)
+│       ├── architect-agent.md   # frontmatter: name, description, tools, model
+│       ├── crawler-agent.md
+│       ├── indexer-agent.md
+│       ├── search-agent.md
+│       └── ui-agent.md
+├── agents/                      # Role descriptions + session logs (humans)
+│   ├── architect_agent.md       # Prompt, design decisions, conflict log
+│   ├── crawler_agent.md
+│   ├── indexer_agent.md
+│   ├── search_agent.md
+│   └── ui_agent.md
+├── templates/                   # Jinja2 HTML templates (ui-agent)
 │   ├── base.html                # Base layout with neon-green theme
 │   ├── crawler.html             # Start crawl + job list page
 │   ├── status.html              # All jobs dashboard
 │   ├── job_status.html          # Single job detail with live logs
 │   └── search.html              # Search interface with results
 ├── data/storage/                # Generated word index files (gitignored)
-├── app.py                       # Flask application (UI Agent)
-├── config.py                    # Centralized configuration (Architect Agent)
-├── crawler.py                   # Crawler engine (Crawler Agent)
-├── database.py                  # DB connection & schema (Architect Agent)
-├── indexer.py                   # Word indexer (Indexer Agent)
-├── search.py                    # Search engine (Search Agent)
+├── app.py                       # Flask application (ui-agent)
+├── config.py                    # Centralized configuration (architect-agent)
+├── crawler.py                   # Crawler engine (crawler-agent)
+├── database.py                  # DB connection & schema (architect-agent)
+├── indexer.py                   # Word indexer (indexer-agent)
+├── search.py                    # Search engine (search-agent)
 ├── requirements.txt             # Python dependencies
 ├── .env.example                 # Environment variable template
 ├── product_prd.md               # Product requirements document
@@ -225,11 +256,11 @@ crawler-multi-agent/
 
 ## Native Libraries Used
 
-| Purpose | Library | Agent |
+| Purpose | Library | Owner |
 |---------|---------|-------|
-| HTTP requests | `urllib.request` | Crawler |
-| HTML parsing | `html.parser.HTMLParser` | Crawler |
-| Concurrency | `threading` | Crawler + Indexer |
-| URL handling | `urllib.parse` | Crawler |
-| SSL | `ssl` | Crawler |
-| Unicode | `unicodedata`, `re` | Crawler + Search |
+| HTTP requests | `urllib.request` | crawler-agent |
+| HTML parsing | `html.parser.HTMLParser` | crawler-agent |
+| Concurrency | `threading` | crawler-agent + indexer-agent |
+| URL handling | `urllib.parse` | crawler-agent |
+| SSL | `ssl` | crawler-agent |
+| Unicode | `unicodedata`, `re` | crawler-agent + search-agent |

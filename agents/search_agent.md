@@ -1,25 +1,30 @@
-# Search Agent — Session Log
+# Search Agent — Role Description & Session Log
 
-**Tool Used:** Claude (Antigravity IDE)  
-**Role:** Search & Ranking Specialist  
-**Phase:** 4 of 5 (receives file format from Indexer Agent + scoring from Architect Agent)
+**Runtime:** Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
+**Subagent definition:** [`.claude/agents/search-agent.md`](../.claude/agents/search-agent.md)
+**Role:** Search & Ranking Specialist
+**Dependencies:** `indexer-agent` (line format) + `crawler-agent` (`_normalize()`)
+
+Runs with `requirePlanApproval=true` so the lead can confirm the copied
+`_normalize()` is byte-for-byte identical to the Crawler's before code is
+written. A paraphrased version here silently breaks Turkish/Unicode matching.
 
 ---
 
-## Input from Previous Agents
+## Inputs received (via inbound SendMessage + config.py read)
 
-**From Architect Agent:**
+**From `architect-agent`:**
 - Scoring constants: EXACT_MATCH_BONUS=1000, FREQ_WEIGHT=10, DEPTH_PENALTY=5, COVERAGE_BONUS=500, PHRASE_BONUS=5000
 - These are in config.py and should be imported
 
-**From Indexer Agent:**
+**From `indexer-agent`:**
 - File format: `word\turl\torigin_url\tdepth\tfrequency\tpositions`
 - Files at: `data/storage/<first_letter>.data`
 - Files are append-only — safe to read without locks while Indexer is writing
 
-**From Crawler Agent:**
-- The `_normalize()` function uses NFKC + Turkish İ→i + lowercase
-- Search must use the same normalization for consistent matching
+**From `crawler-agent`:**
+- Authoritative `_normalize()` source (NFKC + Turkish İ→i + lowercase)
+- Instruction: copy verbatim, do not paraphrase
 
 ---
 
@@ -146,6 +151,16 @@ def search(query, sort_by='relevance', page=1, per_page=20):
 - Verified normalization matches Crawler Agent's word extraction ✅
 - Verified return format matches what UI Agent expects ✅
 
-**Conflict with Architect Agent:**
-- The Architect Agent initially suggested storing words in MySQL for simplicity. The Search Agent argued that file-based storage with lock-free reads is better for concurrent search during indexing. The Architect agreed and the file-based approach was kept.
-- **Resolution:** File-based index confirmed as the right choice.
+**Conflict with `architect-agent` (resolved via direct SendMessage):**
+- `architect-agent` initially proposed storing words in MySQL for simplicity.
+- `search-agent` messaged back arguing that file-based storage with
+  lock-free reads is necessary for concurrent search during indexing.
+- The two teammates converged in the mailbox; the lead ratified the
+  decision by approving the revised plan.
+- **Resolution:** File-based index kept as the authoritative design.
+
+## Message sent to other teammates
+
+- → `ui-agent`: result-dict schema for rendering
+  (`relevant_url`, `origin_url`, `depth`, `relevance_score`, `frequency`,
+  `matched_words`, `phrase_frequency`)

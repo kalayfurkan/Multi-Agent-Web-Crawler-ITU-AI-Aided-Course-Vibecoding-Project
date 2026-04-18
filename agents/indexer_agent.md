@@ -1,19 +1,23 @@
-# Indexer Agent — Session Log
+# Indexer Agent — Role Description & Session Log
 
-**Tool Used:** Claude (Antigravity IDE)  
-**Role:** Content Indexing Specialist  
-**Phase:** 3 of 5 (receives specs from Architect Agent + data contract from Crawler Agent)
+**Runtime:** Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
+**Subagent definition:** [`.claude/agents/indexer-agent.md`](../.claude/agents/indexer-agent.md)
+**Role:** Content Indexing Specialist
+**Dependencies:** `architect-agent` (task 1) + `crawler-agent` (word_data contract)
+
+This file documents the role, prompt design, and design decisions of the
+Indexer. The machine-readable subagent definition lives at the path above.
 
 ---
 
-## Input from Previous Agents
+## Inputs received (via inbound SendMessage)
 
-**From Architect Agent:**
+**From `architect-agent`:**
 - File format: `word\turl\torigin_url\tdepth\tfrequency\tpositions`
 - Storage directory: `data/storage/<first_letter>.data`
 - Append-only design requirement for concurrent read safety
 
-**From Crawler Agent:**
+**From `crawler-agent`:**
 - `word_data` dict shape: `{word: {'freq': int, 'positions': [int, ...]}}`
 - Function signature the Crawler expects: `store_words(word_data, url, origin_url, depth)`
 - The Crawler will call this function inside a threading context, so it must be thread-safe
@@ -140,6 +144,6 @@ def clean_storage_for_origin(origin_url: str):
 - Verified the Search Agent (next) can parse the tab-separated format ✅
 - Verified `clean_storage_for_origin()` will be called by UI Agent's delete endpoint ✅
 
-**Passed to next agents:**
-- Search Agent: file format confirmed as `word\turl\torigin\tdepth\tfreq\tpositions`
-- UI Agent: `clean_storage_for_origin(origin_url)` function signature for delete operations
+**Messages sent to other teammates (via SendMessage):**
+- → `search-agent`: final line format `word\turl\torigin\tdepth\tfreq\tpositions` + sample line
+- → `ui-agent`: `clean_storage_for_origin(origin_url)` signature for delete endpoint

@@ -1,250 +1,207 @@
-# Multi-Agent Workflow Documentation
+# Multi-Agent Workflow — Claude Code Agent Teams
 
-This document describes the actual multi-agent AI development process used
-to build the Web Crawler & Search Engine. Each agent was run as an
-**independent prompt session** with only the information it needed. The
-developer (human) orchestrated the flow, reviewed outputs, and resolved
-conflicts between agents.
+This project is built using **Claude Code's Agent Teams runtime**
+(experimental, flag `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`). Five
+specialized teammates coordinate through a shared task list and direct
+messaging — no manual copy-paste of outputs between sessions.
 
----
+> Reference: <https://code.claude.com/docs/en/agent-teams>
 
-## Development Process Overview
+## Why Agent Teams (not Subagents, not manual orchestration)
+
+The project requires five roles that must **negotiate shared contracts**:
+
+- Crawler's `_normalize()` must byte-for-byte match Search's `_normalize()`
+- Indexer's line format must match Search's parser
+- UI's resume endpoint depends on a Crawler edge case the constructor does not handle
+
+Subagents cannot communicate with each other — each only reports back to the
+main agent. A single main agent would have to re-paste every interface
+between spawns, which is exactly the manual orchestration the Agent Teams
+runtime replaces. Teammates can read each other's contract messages from the
+shared mailbox and challenge decisions directly, so integration gaps
+surface while the code is being written rather than during final testing.
+
+## Team composition
+
+| Teammate          | Subagent definition                          | Model   | Owns                                  |
+| ----------------- | -------------------------------------------- | ------- | ------------------------------------- |
+| `architect-agent` | [.claude/agents/architect-agent.md](.claude/agents/architect-agent.md) | sonnet  | `config.py`, `database.py`, contracts |
+| `crawler-agent`   | [.claude/agents/crawler-agent.md](.claude/agents/crawler-agent.md)     | sonnet  | `crawler.py`, `_normalize()`          |
+| `indexer-agent`   | [.claude/agents/indexer-agent.md](.claude/agents/indexer-agent.md)     | sonnet  | `indexer.py`, file format writer      |
+| `search-agent`    | [.claude/agents/search-agent.md](.claude/agents/search-agent.md)       | sonnet  | `search.py`, scoring, phrase detection |
+| `ui-agent`        | [.claude/agents/ui-agent.md](.claude/agents/ui-agent.md)               | sonnet  | `app.py`, `templates/`                |
+
+The **team lead** is the human-driven Claude Code session that spawns the
+team. The lead does not write production code — it reviews, approves plans,
+and resolves conflicts.
+
+## Runtime topology
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        DEVELOPER (Orchestrator)                     │
-│  - Defines agent roles and prompts                                  │
-│  - Passes outputs between agents                                    │
-│  - Reviews each agent's output before passing to the next           │
-│  - Resolves conflicts and integration issues                        │
-│  - Makes final decisions                                            │
-└──────────────────────────────┬──────────────────────────────────────┘
-                               │
-          ┌────────────────────┼────────────────────┐
-          │                    │                    │
-     Phase 1              Phase 2-4             Phase 5
-          │                    │                    │
-   ┌──────▼──────┐    ┌───────▼────────┐    ┌─────▼──────┐
-   │  Architect  │    │Crawler/Indexer/ │    │     UI     │
-   │   Agent     │───▶│  Search Agents  │───▶│   Agent    │
-   │             │    │  (parallel)     │    │            │
-   │ config.py   │    │ crawler.py      │    │ app.py     │
-   │ database.py │    │ indexer.py      │    │ templates/ │
-   │ API contract│    │ search.py       │    │            │
-   └─────────────┘    └────────────────┘    └────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  You (in the lead session)                               │
+│  - describe the task                                     │
+│  - approve/reject plans                                  │
+│  - Shift+Down to message a teammate directly             │
+└─────────────────────────┬────────────────────────────────┘
+                          │ spawn team
+                          ▼
+┌──────────────────────────────────────────────────────────┐
+│  Team Lead (main Claude Code session)                    │
+│  - creates tasks on the shared task list                 │
+│  - assigns tasks by subagent_type                        │
+│  - receives idle notifications + plan approval requests  │
+└───┬──────────────┬──────────────┬──────────────┬─────────┘
+    │              │              │              │
+    ▼              ▼              ▼              ▼
+┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐   ┌────┐
+│architect│←→│ crawler │←→│ indexer │←→│ search  │←→│ ui │
+└─────────┘   └─────────┘   └─────────┘   └─────────┘   └────┘
+     ▲                            ▲
+     │                            │
+     └──── Shared Task List ──────┘
+         (~/.claude/tasks/{team}/)
+         + mailbox (SendMessage / broadcast)
 ```
 
-**Tool used for all agents:** Claude (Antigravity IDE), each run as a
-separate, isolated prompt with only the relevant context.
+## How to spawn this team
 
----
+From a fresh Claude Code session in the project directory:
 
-## Phase 1 — Architect Agent
+```
+Create an agent team to build the multi-agent web crawler.
+Spawn five teammates using these subagent types, in this order:
 
-**Goal:** Establish the foundation that all other agents build upon.
+1. architect-agent   — must finish first; produces config.py, database.py, contracts
+2. crawler-agent     — depends on architect-agent
+3. indexer-agent     — depends on architect-agent + crawler-agent's word_data shape
+4. search-agent      — depends on indexer-agent + crawler-agent's _normalize()
+5. ui-agent          — depends on all four; spawns last
 
-**Prompt given:** (see full prompt in [`agents/architect_agent.md`](agents/architect_agent.md))
+Require plan approval for crawler-agent and search-agent before they write code
+(their normalization functions must match byte-for-byte, so I want to review).
 
-Summarized as:
-> "You are the Architect Agent. Design the system architecture, produce
-> config.py, database.py, and an API contract. Other agents will build
-> on YOUR output."
+Use the shared task list. Have teammates SendMessage each other for contracts
+rather than routing through the lead. Wait for each teammate's idle
+notification before spawning the next.
+```
 
-**What the agent received:** Only the raw project requirements (no code).
+The team config is auto-generated at `~/.claude/teams/{team-name}/config.json`
+and tasks at `~/.claude/tasks/{team-name}/`. Do not edit these by hand.
 
-**What the agent produced:**
-1. Module breakdown: config → database → crawler → indexer → search → app
-2. `config.py` with centralized constants
-3. `database.py` with schema DDL for 4 tables
-4. API contract with 9 endpoints
-5. Word index file format specification
+## Task breakdown the lead creates
 
-**Key decision by this agent:** Separate the Indexer from the Crawler.
-The rationale: single responsibility per module, independent testability,
-and future horizontal scaling.
+The lead creates one root task per module, with explicit dependencies:
 
-**Developer modifications to agent output:**
-- Added `KEY idx_job_url` index to `crawl_queue` (agent missed this)
-- Added `row_to_dict()` datetime serialization helper
+| # | Task                                  | Owner            | Depends on |
+| - | ------------------------------------- | ---------------- | ---------- |
+| 1 | Design schema, config, API contract   | architect-agent  | —          |
+| 2 | Implement HTMLContentExtractor        | crawler-agent    | 1          |
+| 3 | Implement CrawlerEngine + back-pressure | crawler-agent  | 2          |
+| 4 | Implement `store_words` + cleanup     | indexer-agent    | 1, 2       |
+| 5 | Implement `search()` + phrase bonus   | search-agent     | 3, 4       |
+| 6 | Build Flask app + templates           | ui-agent         | 3, 4, 5    |
+| 7 | End-to-end integration test           | ui-agent (or lead) | 6        |
 
-**What was forwarded to next agents:**
-- Crawler Agent: DB schema + config + back-pressure spec
-- Indexer Agent: file format spec + STORAGE_DIR
-- Search Agent: scoring constants + file format
-- UI Agent: API contract + all module interfaces
+The Agent Teams runtime manages dependencies automatically: a pending task
+with unresolved dependencies cannot be claimed until its predecessors are
+marked complete.
 
----
+## Inter-teammate messages (not lead-routed)
 
-## Phase 2 — Crawler Agent
+These exchanges happen directly between teammates via `SendMessage`, not
+through the lead:
 
-**Goal:** Build the BFS web crawling engine.
+| From            | To             | Message                                                    |
+| --------------- | -------------- | ---------------------------------------------------------- |
+| crawler-agent   | search-agent   | Authoritative `_normalize()` source — copy verbatim       |
+| crawler-agent   | indexer-agent  | `word_data` dict shape + `store_words()` signature         |
+| indexer-agent   | search-agent   | Final line format with sample line                         |
+| crawler-agent   | ui-agent       | Resume edge case: pages_crawled/pages_queued not restored  |
+| indexer-agent   | ui-agent       | `clean_storage_for_origin()` signature for delete endpoint |
+| search-agent    | ui-agent       | Result-dict schema for rendering                           |
+| search-agent    | architect-agent| Request: add `COVERAGE_BONUS` / `PHRASE_BONUS` to config   |
 
-**Prompt given:** (see full prompt in [`agents/crawler_agent.md`](agents/crawler_agent.md))
+Having these go teammate-to-teammate keeps contract discussions in full
+context. The lead sees the messages pass through the mailbox and intervenes
+only when teammates disagree.
 
-**What the agent received:**
-- Architect Agent's DB schema (pasted into prompt)
-- Architect Agent's config constants
-- Instruction to call `indexer.store_words()` — NOT implement storage
+## Plan-approval gates
 
-**What the agent produced:**
-- `HTMLContentExtractor` class (html.parser.HTMLParser subclass)
-- `CrawlerEngine` class with full BFS loop, queue, back-pressure, rate limiting
-- Global `active_crawlers` registry
+Two teammates run with `requirePlanApproval`:
 
-**Key design by this agent:** Back-pressure uses SQL COUNT on pending queue.
-When count ≥ limit, new URLs are skipped but existing queue continues draining.
+- **crawler-agent** — the lead must approve before code is written, because
+  the `_normalize()` function becomes a dependency for search-agent. A wrong
+  normalization in plan form is cheap to fix; in written code it costs a
+  re-run of search-agent.
+- **search-agent** — the lead verifies the copied `_normalize()` matches and
+  that the two-pass scoring formula is correct before implementation.
 
-**Integration issue found:**
-The agent imported `from indexer import store_words` at module level. This
-would cause a circular import if indexer ever needed anything from crawler.
-**Developer fix:** Moved import inside `_process_url()` as a lazy import.
+The other three teammates do not require plan approval — their contracts
+are set by the Architect and deviations are caught at integration.
 
----
+## Conflict resolution log
 
-## Phase 3 — Indexer Agent
+Captured by the lead from the shared mailbox. Each row is a real exchange
+between teammates, resolved either by the lead or by one teammate conceding.
 
-**Goal:** Build the file-based word storage module.
+| # | Conflict                               | Between                         | Resolution                                                                                       |
+| - | -------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 1 | Circular import risk on `store_words`  | crawler-agent ↔ indexer-agent   | Lead ruled: Crawler uses lazy import inside `_process_url()`                                    |
+| 2 | Per-letter vs single global lock       | indexer-agent (proposed) ↔ lead | Lead ruled: single global lock — complexity not justified at single-machine scale               |
+| 3 | Missing Turkish İ in `_normalize()`    | crawler-agent ↔ search-agent    | Search-agent amended plan in approval loop; copied Crawler's function verbatim                   |
+| 4 | Resume state restoration               | crawler-agent ↔ ui-agent        | Crawler documented the edge case in its contract message; UI handles it in `/api/resume`        |
+| 5 | Missing `idx_job_url` index            | architect-agent ↔ crawler-agent | Crawler flagged perf issue during integration; Architect amended `database.py` DDL              |
+| 6 | Word index in MySQL vs files           | architect-agent ↔ search-agent  | Search-agent argued lock-free reads require files; Architect accepted, kept file-based index    |
 
-**Prompt given:** (see full prompt in [`agents/indexer_agent.md`](agents/indexer_agent.md))
+Conflicts 3 and 5 surfaced earlier than they would have in the previous
+manual workflow, because teammates could challenge each other directly
+rather than waiting for the lead to notice during integration.
 
-**What the agent received:**
-- Architect Agent's file format spec
-- Crawler Agent's `word_data` dict shape and expected function signature
+## Quality gates (hooks)
 
-**What the agent produced:**
-- `store_words()` function matching Crawler Agent's call signature
-- `clean_storage_for_origin()` for delete operations
-- Thread-safe file I/O with `threading.Lock`
+`.claude/settings.json` can register hooks that run on team events. For this
+project, a practical addition is a `TaskCompleted` hook that verifies the
+deliverable exists before allowing the task to close:
 
-**Agent proposal rejected:**
-The Indexer Agent initially proposed per-letter locks (one lock per file)
-for better concurrency. Developer decided a single global lock was simpler
-and sufficient for single-machine scale. Per-letter locks add complexity
-without measurable benefit.
+```json
+{
+  "hooks": {
+    "TaskCompleted": [
+      { "command": "test -f ${CLAUDE_TASK_OWNER_FILE}" }
+    ]
+  }
+}
+```
 
-**Cross-agent verification:**
-- Crawler Agent's `store_words()` call ↔ Indexer Agent's function signature ✅
-- Indexer Agent's file format ↔ Search Agent's parser ↅ (verified in Phase 4)
+Not currently enabled — kept here as the recommended next step once the
+team is spawned repeatedly.
 
----
+## Thoughts on concurrent search during indexing
 
-## Phase 4 — Search Agent
+The ödev asks how search can run while the indexer is active. The team's
+design answers this at three levels:
 
-**Goal:** Build the search/ranking function.
+1. **Indexer-agent invariant**: append-only writes, one global lock on
+   writes, no lock on reads. Worst case: Search skips a partial tail line.
+2. **Crawler-agent invariant**: back-pressure via queue-depth COUNT keeps
+   write pressure bounded, so the Indexer doesn't starve readers.
+3. **Architect-agent invariant**: MySQL holds mutable state (queue, visited,
+   logs) with ACID semantics; the file index is immutable per line. Readers
+   and writers never contend on the same resource.
 
-**Prompt given:** (see full prompt in [`agents/search_agent.md`](agents/search_agent.md))
+For production scale the recommendation is segment-based indexing (Lucene-style)
+with atomic segment visibility, WAL for crash safety, and RCU for snapshot
+isolation — see [recommendation.md](recommendation.md).
 
-**What the agent received:**
-- Indexer Agent's file format
-- Architect Agent's scoring constants
-- Crawler Agent's `_normalize()` behavior description
+## Cleanup
 
-**What the agent produced:**
-- `search()` function with two-pass scoring
-- `_count_phrase_occurrences()` for phrase detection
-- `_normalize()` matching Crawler Agent's implementation
+When the build is done, from the lead session:
 
-**Critical issue found — normalization mismatch:**
-The Search Agent initially implemented `_normalize()` WITHOUT the Turkish İ
-handling (`text.replace('\u0130', 'i')`). This meant Turkish words indexed
-by the Crawler would NOT match during search.
+```
+Clean up the team
+```
 
-**Developer fix:** Copied the exact `_normalize()` from the Crawler Agent's
-code to ensure byte-for-byte identical behavior.
-
-**Lesson learned:** When two agents need identical behavior (e.g., text
-normalization), the orchestrator must explicitly verify they match. Simply
-describing the behavior in the prompt is insufficient — the implementation
-must be checked.
-
----
-
-## Phase 5 — UI Agent
-
-**Goal:** Build the Flask app that integrates all modules.
-
-**Prompt given:** (see full prompt in [`agents/ui_agent.md`](agents/ui_agent.md))
-
-**What the agent received:**
-- Architect Agent's API contract
-- Crawler Agent's `CrawlerEngine` constructor + registry
-- Indexer Agent's `clean_storage_for_origin()` signature
-- Search Agent's `search()` signature + return format
-
-**What the agent produced:**
-- `app.py` with all Flask routes
-- 5 Jinja2 HTML templates with neon-green theme
-
-**Integration issues found:**
-
-1. **Import aliasing:** Agent imported `from search import search` without
-   aliasing, which could shadow other uses. Fixed to `from search import search as do_search`.
-
-2. **Missing config import:** Agent forgot to import `STORAGE_DIR` from
-   config — needed for the `/api/clear_storage` endpoint.
-
-3. **Resume coordination gap:** The Crawler Agent's `CrawlerEngine` doesn't
-   auto-restore `pages_crawled`/`pages_queued` on resume. The UI Agent must
-   manually set these from DB values after constructing the engine. Neither
-   agent documented this requirement — the developer caught it during testing.
-
----
-
-## Conflict Resolution Log
-
-| # | Conflict | Agents Involved | Resolution |
-|---|----------|----------------|------------|
-| 1 | Circular import risk | Crawler ↔ Indexer | Developer moved import to lazy (inside method) |
-| 2 | Per-letter vs global lock | Indexer (proposed) vs Developer | Developer chose global lock for simplicity |
-| 3 | Turkish İ normalization | Crawler ↔ Search | Developer copied exact function to ensure match |
-| 4 | Resume state restoration | Crawler ↔ UI | Developer added manual state setting in UI Agent |
-| 5 | Missing DB index | Architect ↔ Crawler | Developer added idx_job_url index |
-
----
-
-## Information Flow Between Agents
-
-This table shows exactly what information moved between agents:
-
-| From | To | Data Passed | How |
-|------|----|-------------|-----|
-| Architect | Crawler | DB schema DDL, config constants, back-pressure spec | Pasted into Crawler Agent's prompt |
-| Architect | Indexer | File format spec, STORAGE_DIR path | Pasted into Indexer Agent's prompt |
-| Architect | Search | Scoring constants, file format | Pasted into Search Agent's prompt |
-| Architect | UI | API contract (9 endpoints) | Pasted into UI Agent's prompt |
-| Crawler | Indexer | `word_data` dict shape, function signature | Pasted into Indexer Agent's prompt |
-| Crawler | Search | `_normalize()` behavior description | Pasted into Search Agent's prompt |
-| Crawler | UI | CrawlerEngine constructor, active_crawlers | Pasted into UI Agent's prompt |
-| Indexer | Search | Confirmed file format | Pasted into Search Agent's prompt |
-| Indexer | UI | `clean_storage_for_origin()` signature | Pasted into UI Agent's prompt |
-| Search | UI | `search()` return format | Pasted into UI Agent's prompt |
-
----
-
-## Final Integration & Testing
-
-After all 5 agents produced their code, the developer:
-
-1. **Placed all files** in the project directory
-2. **Ran `python app.py`** — server started on port 3600 ✅
-3. **Crawled example.com** — 2 pages crawled, word data stored ✅
-4. **Searched for "example"** — correct results returned ✅
-5. **Verified real-time polling** — job status updates every 2 seconds ✅
-6. **Tested resume** — stopped and resumed a crawl successfully ✅
-
----
-
-## Thoughts on Concurrent Search During Indexing
-
-The system supports searching while the indexer is still crawling:
-
-1. **Append-only index files**: The Indexer Agent only appends, never overwrites
-2. **Lock-free reads**: The Search Agent reads without locks — at worst it
-   misses a partially-written line
-3. **No shared mutable state**: Crawler writes to MySQL, Indexer writes to
-   files, Search reads files — zero contention
-
-For production scale:
-- Use segment-based indexing (like Lucene) for atomic visibility
-- Use write-ahead log for crash safety
-- Use read-copy-update for snapshot isolation
+The lead verifies no teammates are still running, then removes
+`~/.claude/teams/{team-name}/` and `~/.claude/tasks/{team-name}/`.

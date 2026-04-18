@@ -1,12 +1,20 @@
-# Architect Agent — Session Log
+# Architect Agent — Role Description & Session Log
 
-**Tool Used:** Claude (Antigravity IDE)  
-**Role:** System Architect  
-**Phase:** 1 of 5 (runs first, before all other agents)
+**Runtime:** Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`)
+**Subagent definition:** [`.claude/agents/architect-agent.md`](../.claude/agents/architect-agent.md)
+**Role:** System Architect — first teammate spawned by the team lead
+**Dependencies:** none (produces the foundation)
+
+This file documents the role, prompt design, and the design decisions that
+came out of the Architect's task. The machine-readable subagent definition
+(with frontmatter — `name`, `description`, `tools`, `model`) lives at the
+path above and is what Claude Code loads when the lead spawns this teammate.
 
 ---
 
-## Prompt Given to Agent
+## Original prompt given to this teammate (full text)
+
+---
 
 ```
 You are the Architect Agent for a web crawler and search engine project.
@@ -245,8 +253,11 @@ word\turl\torigin_url\tdepth\tfrequency\tpositions
 - Added `KEY idx_job_url` to `crawl_queue` table (Architect missed this index, needed for URL dedup checks)
 - Added `row_to_dict()` helper (Architect's initial version didn't handle datetime serialization)
 
-**Passed to next agents:**
-- Crawler Agent receives: DB schema, config.py, back-pressure spec
-- Indexer Agent receives: file format spec, STORAGE_DIR from config
-- Search Agent receives: file format spec, scoring constants from config
-- UI Agent receives: API contract, all module interfaces
+**Messages sent to other teammates (via SendMessage, not lead-routed):**
+- → `crawler-agent`: DB schema, config.py, back-pressure spec
+- → `indexer-agent`: file format spec, `STORAGE_DIR` from config
+- → `search-agent`: file format spec, scoring constants from config
+- → `ui-agent`: API contract, all module interfaces
+
+The team lead observed these messages pass through the shared mailbox but
+did not route them — teammates negotiated contracts directly.

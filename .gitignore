@@ -1,11 +1,23 @@
+# Python
 __pycache__/
 *.pyc
-.env
-data/storage/*.data
-.vscode/
-.idea/
+*.pyo
 *.egg-info/
 dist/
 build/
 venv/
 .venv/
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Data (generated at runtime)
+data/storage/*.data
+
+# OS
+.DS_Store
+Thumbs.db
